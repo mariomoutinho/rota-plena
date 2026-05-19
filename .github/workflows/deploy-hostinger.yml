@@ -1,0 +1,88 @@
+name: Deploy para Hostinger
+
+# Faz deploy automático para o subdomínio na Hostinger após push na main,
+# e também pode ser disparado manualmente pela aba "Actions".
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-hostinger
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Publicar via FTPS
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      # --- Etapa 1: enviar o conteúdo de public/ para o public_html do subdomínio ---
+      # Tudo de dentro de public/ vira a raiz web (index.php, assets/, etc.).
+      - name: Deploy do public/ → public_html do subdomínio
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.HOSTINGER_FTP_SERVER }}
+          username: ${{ secrets.HOSTINGER_FTP_USERNAME }}
+          password: ${{ secrets.HOSTINGER_FTP_PASSWORD }}
+          protocol: ftps
+          port: 21
+          local-dir: ./public/
+          server-dir: ${{ secrets.HOSTINGER_FTP_PUBLIC_DIR }}
+          # NUNCA limpar o destino — preserva quaisquer arquivos já presentes no servidor.
+          dangerous-clean-slate: false
+          # Não logar conteúdo (reduz ruído e evita expor caminhos).
+          log-level: minimal
+          # Ignora artefatos locais que jamais devem ir para produção.
+          exclude: |
+            **/.DS_Store
+            **/.git*
+            **/.git*/**
+            **/node_modules/**
+
+      # --- Etapa 2: enviar src/, config/, cli/, database/ para a pasta da app ---
+      # Esta pasta deve ficar FORA do public_html (pasta irmã), para que
+      # .env, src/ e o SQLite não fiquem acessíveis pela web.
+      # Estrutura no servidor esperada:
+      #   <app-dir>/src/
+      #   <app-dir>/config/
+      #   <app-dir>/database/
+      #   <app-dir>/cli/
+      #   <app-dir>/.env           (criado manualmente UMA vez, nunca deployado)
+      #   <app-dir>/public_html/   (link/diretório web do subdomínio)
+      - name: Deploy do código da app → pasta fora do public_html
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.HOSTINGER_FTP_SERVER }}
+          username: ${{ secrets.HOSTINGER_FTP_USERNAME }}
+          password: ${{ secrets.HOSTINGER_FTP_PASSWORD }}
+          protocol: ftps
+          port: 21
+          local-dir: ./
+          server-dir: ${{ secrets.HOSTINGER_FTP_APP_DIR }}
+          dangerous-clean-slate: false
+          log-level: minimal
+          # Exclui tudo que NÃO deve ir para a pasta da app:
+          # - public/ (já foi para public_html separadamente)
+          # - .env e logs (segredos / runtime)
+          # - SQLite local (dados do dev, não devem sobrescrever produção)
+          # - backups, .git, GitHub workflows, README/docs locais
+          exclude: |
+            **/.git*
+            **/.git*/**
+            **/.github/**
+            **/public/**
+            **/.env
+            **/.env.*
+            **/logs/**
+            **/backups/**
+            **/database/*.sqlite
+            **/database/*.sqlite-journal
+            **/database/*.db
+            **/node_modules/**
+            **/.DS_Store
+            **/.vscode/**
+            **/.idea/**
+            **/DEPLOY.md
